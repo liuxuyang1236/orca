@@ -62,6 +62,20 @@ export const turnVerdictOf = (turn: AgentJournalRenderItem) => {
     : null
 }
 
+/** A row's message by the stamp it carries: a queued card's handed-off message carries it too. */
+export function replyRowMessage(
+  items: readonly AgentJournalRenderItem[],
+  row: Unfilled
+): AgentJournalRenderItem | undefined {
+  return items.find(
+    (item) =>
+      item.body.kind === 'message' &&
+      item.body.connectorDelivery?.account === row.account &&
+      (item.body.connectorDelivery.deliveryId === row.deliveryId ||
+        item.body.connectorDelivery.carried?.includes(row.deliveryId) === true)
+  )
+}
+
 /** The journal around the rows, and what it proves about each (Phase 1 §1.3, §1.7). */
 export async function readReplyEvidence(
   chat: Pick<ReplyRecoveryChat, 'journalReads'>,
@@ -79,15 +93,7 @@ export async function readReplyEvidence(
     ],
     withoutToolOutput: true
   })
-  // A row's message by the stamp it carries: a queued card's handed-off message carries it too.
-  const messageOf = (row: Unfilled) =>
-    snapshot.items.find(
-      (item) =>
-        item.body.kind === 'message' &&
-        item.body.connectorDelivery?.account === row.account &&
-        (item.body.connectorDelivery.deliveryId === row.deliveryId ||
-          item.body.connectorDelivery.carried?.includes(row.deliveryId) === true)
-    )
+  const messageOf = (row: Unfilled) => replyRowMessage(snapshot.items, row)
   const submissionByKey = (key: string | undefined) =>
     key === undefined
       ? undefined

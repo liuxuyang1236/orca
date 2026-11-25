@@ -18,6 +18,8 @@ import { isSlackDirectMessage } from '../../shared/connectors/slack-direct-messa
 import type { EmptyTurnRetry } from './external-conversation-reply-empty-retry'
 import type { AgentJournalMessageItem } from '../../shared/agent-session/journal/agent-session-journal-types'
 import { agentJournalSubmissionKey } from '../../shared/agent-session/journal/agent-session-journal-item-key'
+import type { RestartCutReplies } from './external-conversation-restart-cut-replies'
+import { mayGoStale, replyStaleness, settleStale } from './external-conversation-reply-freshness'
 
 export type EndedTurnReplies = {
   sessionId: string
@@ -47,6 +49,12 @@ export type EndedTurnReplies = {
   live?: true
   /** How a retry of the turn is asked (retryAskerOf): absent when the turn gets none. */
   askedBy?: Pick<AgentJournalMessageItem, 'origin' | 'asker' | 'connectorConversation'>
+  /** A fill recovery makes from an ended turn: when that turn ended, and a row's admission time for
+   *  a row with none of its own. Too old to post, its rows close quietly (REPLY_FRESH_MS). */
+  recovered?: {
+    endedAt: number
+    admittedAt?: (row: JournalConnectorReplyRow) => number | undefined
+  }
 }
 
 /** What a fill did: the conversations its rows cover, and whether a usage-limit pause cut them
@@ -95,7 +103,8 @@ export function conversationReplyFill(
   filled: () => void,
   pause?: UsageLimitPause,
   askedByOwner?: AskedByOwner,
-  retry?: Pick<EmptyTurnRetry, 'hold' | 'posted'>
+  retry?: Pick<EmptyTurnRetry, 'hold' | 'posted'>,
+  options: { cutReplies?: RestartCutReplies } = {}
 ): ConversationReplyFill {
   return async (turn) => {
     const store = journal()
@@ -180,15 +189,49 @@ export function conversationReplyFill(
           (await askedByOwner?.(turn.sessionId, row.messageId).catch(() => false)) === true)
       silencedWhole.set(conversation, row.quietRule === undefined && !ownerDm)
     }
+    // A restart continuation's claimed requests get the whole reply: what each cut left partway, then
+    // its own. Read once per cut, and a failed read leaves its own answer alone.
+    const restartCutOf = (row: JournalConnectorReplyRow) =>
+      claimedHere(row) && row.cut?.kind === 'restart' ? row.cut.turnId : undefined
+    const carried = new Map<string, Promise<string[]>>()
+    const carriedOf = (cutTurnId: string) => {
+      let read = carried.get(cutTurnId)
+      if (!read) {
+        read = (options.cutReplies?.(turn.sessionId, cutTurnId) ?? Promise.resolve([])).catch(
+          (error: unknown) => {
+            console.warn('[connector] could not read the reply a restart cut', error)
+            return []
+          }
+        )
+        carried.set(cutTurnId, read)
+      }
+      return read
+    }
+    const now = Date.now()
     const fills: JournalConnectorReplyFill[] = []
     for (const row of own) {
       const conversation = JSON.stringify([row.account, row.conversation])
-      const { outcome, prose } = connectorReplyTurnOutcome({
+      const told = connectorReplyTurnOutcome({
         ...answeredIn(row),
         silencedWhole: silencedWhole.get(conversation) === true
       })
+      const { outcome } = told
+      const restartCut = restartCutOf(row)
+      // Recovery's fills, and a restart continuation's: too old to post, the request closes quietly.
+      const staleness =
+        mayGoStale(row) && (turn.recovered || restartCut !== undefined)
+          ? replyStaleness({
+              endedAt: turn.recovered?.endedAt,
+              admittedAt: row.admittedAt ?? turn.recovered?.admittedAt?.(row),
+              now
+            })
+          : null
+      const prose =
+        !staleness && outcome === 'answered' && told.prose && restartCut !== undefined
+          ? [...(await carriedOf(restartCut)), told.prose].join('\n\n')
+          : told.prose
       const answerDeliveryId = answers.get(conversation) ?? row.deliveryId
-      fills.push({
+      const fill: JournalConnectorReplyFill = {
         account: row.account,
         deliveryId: row.deliveryId,
         ...(claimedHere(row) ? { expect: { claimMessageId: row.claimMessageId! } } : {}),
@@ -201,7 +244,8 @@ export function conversationReplyFill(
         ...(outcome === 'answered' && turn.tookMs !== undefined ? { tookMs: turn.tookMs } : {}),
         ...(outcome === 'no_answer' && turn.toolsRan ? { toolsRan: true as const } : {}),
         ...(turn.turnStartedAt === undefined ? {} : { turnStartedAt: turn.turnStartedAt })
-      })
+      }
+      fills.push(staleness ? settleStale(fill, staleness, turn.sessionId, now) : fill)
     }
     if (await store.fillOutcomes(fills)) {
       filled()

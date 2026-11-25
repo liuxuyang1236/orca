@@ -36,6 +36,7 @@ import {
 import { usageLimitReplyPause } from './external-conversation-reply-pause'
 import { liveEmptyTurnRetry } from './external-conversation-reply-empty-retry'
 import { ConnectorReplyRecovery } from './external-conversation-reply-recovery'
+import { restartCutReplies } from './external-conversation-restart-cut-replies'
 import { endRestartCutTurns, heldTurnEnds } from './external-conversation-restart-cuts'
 import type { OrchestrationDb } from '../runtime/orchestration/db/orchestration-db'
 import { canonicalOrcaSessionId } from '../runtime/orchestration/addressing/session-lineage/canonical-orca-session-id'
@@ -250,7 +251,8 @@ function connectorReplyOutbox(
     journalAskedByOwner(async (sessionId) =>
       getStructuredAgentSessionHost()?.journalReads(sessionId)
     ),
-    retry
+    retry,
+    { cutReplies: restartCutReplies(getStructuredAgentSessionHost) }
   )
   const recovery = new ConnectorReplyRecovery({
     journal,

@@ -24,7 +24,8 @@ export function recordJournalConnectorReplies(
   target: Target,
   messageId: string,
   queued: boolean,
-  body: AgentJournalMessageItem
+  body: AgentJournalMessageItem,
+  admittedAt: number
 ): void {
   claimJournalConnectorReplies(db, target, messageId, body)
   const stamp = body.connectorDelivery
@@ -32,8 +33,8 @@ export function recordJournalConnectorReplies(
     return
   }
   const insert = db.prepare(`INSERT INTO journal_connector_replies
-    (account,delivery_id,source,external_id,session_id,epoch,message_id,queued,quiet_rule)
-    VALUES(?,?,?,?,?,?,?,?,'trailing') ON CONFLICT(account,delivery_id) DO NOTHING`)
+    (account,delivery_id,source,external_id,session_id,epoch,message_id,queued,quiet_rule,admitted_at)
+    VALUES(?,?,?,?,?,?,?,?,'trailing',?) ON CONFLICT(account,delivery_id) DO NOTHING`)
   for (const deliveryId of [stamp.deliveryId, ...(stamp.carried ?? [])]) {
     insert.run(
       stamp.account,
@@ -43,7 +44,8 @@ export function recordJournalConnectorReplies(
       target.sessionId,
       target.epoch,
       messageId,
-      Number(queued)
+      Number(queued),
+      admittedAt
     )
   }
 }
@@ -110,7 +112,7 @@ export function fillJournalConnectorReplies(
   const fillWhere = (expect: string) =>
     db.prepare(`UPDATE journal_connector_replies SET outcome=?,answer_delivery_id=?,
     turn_item_id=?,prose=?,failure_json=?,links_json=?,took_ms=?,turn_started_at=?,
-    tools_ran=COALESCE(?,tools_ran),filled_at=? WHERE account=? AND delivery_id=? AND outcome IS NULL AND ${expect}`)
+    tools_ran=COALESCE(?,tools_ran),expired_reason=?,filled_at=? WHERE account=? AND delivery_id=? AND outcome IS NULL AND ${expect}`)
   const open = fillWhere(EXPECT_OPEN)
   const claimed = fillWhere(EXPECT_CLAIMED)
   const owed = fillWhere(EXPECT_CUT)
@@ -134,6 +136,7 @@ export function fillJournalConnectorReplies(
         row.tookMs ?? null,
         row.turnStartedAt ?? null,
         row.toolsRan ? 1 : null,
+        row.expiredReason ?? null,
         now,
         row.account,
         row.deliveryId,

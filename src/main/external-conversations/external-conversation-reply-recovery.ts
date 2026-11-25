@@ -26,6 +26,7 @@ import {
   rowVerdict,
   turnVerdictOf
 } from './external-conversation-reply-evidence'
+import { quietIfOld, replyRowAdmittedAt } from './external-conversation-reply-freshness'
 
 // Design item 125 §3: rows a live turn end didn't fill. Boot fills them from the journal, and a
 // watch on each such chat settles the rest as its journal moves (withdrawn cards fill in their own
@@ -232,15 +233,22 @@ export class ConnectorReplyRecovery {
       snapshot.items
     )
     await journal.fillOutcomes(
-      fills.map(({ row, verdict }) => ({
-        account: row.account,
-        deliveryId: row.deliveryId,
-        outcome: verdict.outcome,
-        answerDeliveryId: heads.get(row) ?? row.deliveryId,
-        ...expectOf(row),
-        ...(verdict.failure ? { failure: verdict.failure } : {}),
-        ...(verdict.prose ? { prose: verdict.prose } : {})
-      }))
+      fills.map(({ row, verdict }) =>
+        quietIfOld(
+          row,
+          {
+            account: row.account,
+            deliveryId: row.deliveryId,
+            outcome: verdict.outcome,
+            answerDeliveryId: heads.get(row) ?? row.deliveryId,
+            ...expectOf(row),
+            ...(verdict.failure ? { failure: verdict.failure } : {}),
+            ...(verdict.prose ? { prose: verdict.prose } : {})
+          },
+          replyRowAdmittedAt(snapshot.items, row),
+          Date.now()
+        )
+      )
     )
     const owed = (await journal.read(sessionId)).filter((row) => !row.fill)
     if (owed.length > 0) {
@@ -287,13 +295,20 @@ export class ConnectorReplyRecovery {
     outcome: 'not_found'
   ): Promise<void> {
     await journal.fillOutcomes(
-      rows.map((row) => ({
-        account: row.account,
-        deliveryId: row.deliveryId,
-        outcome,
-        answerDeliveryId: row.deliveryId,
-        ...expectOf(row)
-      }))
+      rows.map((row) =>
+        quietIfOld(
+          row,
+          {
+            account: row.account,
+            deliveryId: row.deliveryId,
+            outcome,
+            answerDeliveryId: row.deliveryId,
+            ...expectOf(row)
+          },
+          row.admittedAt,
+          Date.now()
+        )
+      )
     )
   }
 

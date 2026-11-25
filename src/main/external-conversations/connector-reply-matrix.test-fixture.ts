@@ -32,6 +32,7 @@ import type { ConnectorReplyCutJournal } from '../connector-cloud/connector-repl
 import { conversationReplyFill } from './external-conversation-reply-fill'
 import { usageLimitReplyPause } from './external-conversation-reply-pause'
 import { emptyTurnRetry, type EmptyRetrySend } from './external-conversation-reply-empty-retry'
+import { restartCutReplies } from './external-conversation-restart-cut-replies'
 import { ConnectorReplyRecovery } from './external-conversation-reply-recovery'
 
 // Phase 1 restart matrix harness, desktop side: a real journal file reopened on every "restart", the real
@@ -192,7 +193,9 @@ export function start(
     () => {},
     usageLimitReplyPause(() => journal, options.usageLimitDisposition ?? (async () => 'ended')),
     undefined,
-    retry
+    retry,
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the reader calls only operationWindow.
+    { cutReplies: restartCutReplies(() => chat as never) }
   )
   const recovery: ConnectorReplyRecovery = new ConnectorReplyRecovery({
     ...(retry ? { retrySending: retry.sending } : {}),
@@ -225,7 +228,7 @@ export function start(
               itemId: `said-${key}`,
               revision: 1,
               sequence: at,
-              observedAt: at,
+              observedAt: NOW + at,
               body: {
                 kind: 'message' as const,
                 role: 'assistant' as const,
@@ -239,7 +242,7 @@ export function start(
         itemId: key,
         revision: 1,
         sequence: at + 1,
-        observedAt: at + 1,
+        observedAt: NOW + at + 1,
         body: {
           kind: 'turn',
           turnId: `provider-${key}`,
