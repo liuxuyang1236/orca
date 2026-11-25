@@ -54,3 +54,10 @@ export function typedInOrcaByOwner(
   const typedBy = item.body.kind === 'message' ? item.body.typedBy : undefined
   return typedBy?.by === 'host' && typedInOrcaByPerson(item, submissions)
 }
+
+/** Typed on a paired device the host did not find on its own account: another account, or one it
+ *  couldn't compare. Such a message never acts for the owner, whomever its conversation acts for. */
+export function typedOnAnotherDevice(item: AgentJournalRenderItem): boolean {
+  const typedBy = item.body.kind === 'message' ? item.body.typedBy : undefined
+  return typedBy?.by === 'device' && typedBy.own !== true
+}

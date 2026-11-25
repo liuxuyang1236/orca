@@ -208,6 +208,40 @@ describe('a turn the owner typed in Orca', () => {
     expect(chat([{ ...typed, memorySource: 'Webhook deploys' }, { origin: 'host' }])).toEqual(dana)
   })
 
+  it('never acts for the owner when a device Orca can’t place as the owner typed in the turn', () => {
+    const notOwner = { owner: false, line: null }
+    const otherAccount = {
+      ...message,
+      typedBy: { by: 'device', deviceId: 'd2', accountId: 'a2', account: 'Sam', own: false }
+    }
+    // An account the host couldn't compare, and a device that declared none.
+    const uncompared = {
+      ...message,
+      typedBy: { by: 'device', deviceId: 'd3', accountId: 'a3', account: 'Me' }
+    }
+    const unclaimed = { ...message, typedBy: { by: 'device', deviceId: 'd4' } }
+    for (const device of [otherAccount, uncompared, unclaimed]) {
+      // Home Chat, a chat the owner or a device started: the conversation's owner default is no proof.
+      expect(ownerChat([device, OWNER_SEND])).toEqual(notOwner)
+      // Steered into the owner's own turn.
+      expect(ownerChat([typed, OWNER_SEND, [device]])).toEqual(notOwner)
+      // A worker's report reads back to that turn, and stays not the owner's.
+      expect(ownerChat([device, OWNER_SEND], [workerMail, null])).toEqual(notOwner)
+      // A teammate's chat stays the teammate's.
+      expect(chat([device, OWNER_SEND])).toEqual({ owner: false, line: 'asked by Dana via Scout' })
+    }
+    // The owner's input still acts for the owner: at the host, on their own account's device, or
+    // unstamped from an older host.
+    expect(ownerChat([typed, OWNER_SEND])).toEqual({ owner: true, line: null })
+    expect(ownerChat([sameAccountDevice, OWNER_SEND])).toEqual({ owner: true, line: null })
+    expect(ownerChat([message, OWNER_SEND])).toEqual({ owner: true, line: null })
+    // A turn after the device's own acts for the owner again.
+    expect(ownerChat([unclaimed, OWNER_SEND], [typed, OWNER_SEND])).toEqual({
+      owner: true,
+      line: null
+    })
+  })
+
   it('leaves an automation run the owner’s, as before', () => {
     const run = {
       ...typed,
