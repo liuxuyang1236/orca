@@ -1,5 +1,6 @@
 // A teammate's messages held in Orca Cloud for a shared agent's host: where a send goes, the held
 // states the cloud reports, and Send again for one the host refused.
+import { agentShareCloudReason, reportAgentShareFailure } from '../../telemetry/agent-share-failure'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
@@ -76,9 +77,16 @@ export class SharedBotHeldSends {
 
   /** The cloud's latest word on every held message of the account's shares. */
   applyMine(shares: readonly MineShare[]): void {
+    const before = this.states
     this.states = new Map(
       shares.flatMap((share) => share.held.map((held) => [held.clientMessageId, held.state]))
     )
+    for (const [clientMessageId, state] of this.states) {
+      // Seen waiting, now refused: once per message, never for one already refused at launch.
+      if (state === 'not_sent' && before.get(clientMessageId) === 'waiting') {
+        reportAgentShareFailure({ stage: 'held_not_sent', reason: 'refused' })
+      }
+    }
   }
 
   /** A cloud read begins; its answer settles the holds taken before it began. */
@@ -269,6 +277,12 @@ export class SharedBotHeldSends {
       ...message,
       sentAt: this.deps.now()
     })
+    if (result.kind !== 'held') {
+      reportAgentShareFailure({
+        stage: 'held_send',
+        reason: result.kind === 'too-large' ? 'too_large' : agentShareCloudReason(result.failure)
+      })
+    }
     if (result.kind === 'held') {
       const current = this.deps.store.get(entry.shareId) ?? entry
       this.deps.store.put({
@@ -313,6 +327,16 @@ export class SharedBotHeldSends {
   private state(held: SharedBotHeldMessage): SharedBotHeldState {
     return this.states.get(held.clientMessageId) ?? 'waiting'
   }
+}
+
+/** The host's own answer, named for the host the window asked. */
+export function sharedBotAnswer(
+  entry: Pick<SharedBotHostEntry, 'environmentId'>,
+  response: RpcResponse
+): RuntimeRpcResponse<unknown> {
+  return response.ok
+    ? { ...response, _meta: { runtimeId: response._meta?.runtimeId ?? entry.environmentId } }
+    : response
 }
 
 /** A call the host wasn't reached for, and nothing was held for. */
